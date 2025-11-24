@@ -2,6 +2,16 @@
 
 FastAPI service for wan2.2 text-to-video generation on Google Cloud Vertex AI.
 
+**Current Release:** v1.0.0
+
+## Key Features
+
+- ✅ **Async job queueing** - Returns job_id immediately (~50ms response time)
+- ✅ **Simple API** - Use `aspect_ratio` + `quality` instead of pixel dimensions
+- ✅ **Job management** - Check status, cancel jobs, monitor queue
+- ✅ **H100 GPU optimized** - Sequential processing for reliability
+- ✅ **GCS integration** - Automatic video upload to Google Cloud Storage
+
 ---
 
 ## Architecture
@@ -12,7 +22,120 @@ FastAPI service for wan2.2 text-to-video generation on Google Cloud Vertex AI.
 * **Storage**: Videos saved to **XXX** 
 
 ---
+# 🔧 Developer Guide (before Vertex AI deployment)
 
+This section is for developers building, testing, and deploying the API.
+
+### Project Structure 
+
+```
+Wan2.2/
+├── Wan/
+│   ├── __init__.py
+│   ├── animate.py              
+│   ├── image2video.py            
+│   ├── speech2video.py       
+│   ├── text2video.py      
+│   └── textimage2video.py          
+├── app.py    
+├── Dockerfile
+├── generate.py
+├── makefile
+├── requirements.txt
+└── README.md
+```
+
+### Docker Image build
+
+```bash 
+
+#set variables
+PROJECT_ID="nannieai-website-stealth"
+REGION="europe-west4"
+REPO_NAME="wan2-t2v-repo"
+IMAGE_NAME="wan2-t2v"
+TAG="v1"
+
+#create docker repository
+    
+gcloud artifacts repositories create $REPO_NAME \
+  --repository-format=docker \
+  --location=$REGION \
+  --description="Wan2.2 Text-to-Video API container"
+
+gcloud auth configure-docker ${REGION}-docker.pkg.dev
+    
+# Build
+docker build -t ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/${IMAGE_NAME}:${TAG} .
+    
+**Logs**
+
+```bash
+docker logs -f {{CONTAINER_NAME}}
+```
+
+
+## Deployment to Vertex AI
+
+# Prerequisites
+
+- GCP project with Vertex AI enabled
+- Artifact Registry repository created
+- Service account with required permissions (see below)
+- Model weights uploaded to GCS bucket
+
+### 1) Push image to Artifact Registry
+
+```bash
+docker build -t ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/${IMAGE_NAME}:${TAG} .
+```      
+                                                                                 
+### 2) Upload Model
+
+```bash
+gcloud ai models upload \
+  --region=$REGION \
+  --display-name={{MODEL_NAME}}-v{{VERSION}} \
+  --container-image-uri=$IMAGE_URI \
+  --container-predict-route=/predict \
+  --container-health-route=/health \
+  --container-ports=8080
+```
+
+### 3) Deploy to Endpoint
+
+```bash
+REGION="europe_west4"
+ENDPOINT_ID="8273422577758633984"
+MODEL_ID="7831586029160103936"
+SERVICE_ACCOUNT="XXX"
+    
+gcloud ai endpoints create \
+  --region=$REGION \
+  --display-name="wan2-t2v-endpoint"
+    
+gcloud ai endpoints deploy-model $ENDPOINT_ID  \
+  --region=$REGION   \
+  --model=$MODEL_ID \
+  --display-name="wan2-t2v-deployment" \
+  --machine-type="a3-highgpu-1g" \
+  --accelerator=type=nvidia-h100-80gb,count=1 \  
+  --traffic-split=0=100
+  --min-replica-count=1 \
+  --max-replica-count=1 \
+  --service-account=$SERVICE_ACCOUNT
+```
+#Testing endpoint
+```bash
+
+curl -i -X POST \
+  "https://${REGION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${REGION}/endpoints/${ENDPOINT_ID}:predict" \
+  -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "Content-Type: application/json" \
+  -d "@${INPUT_DATA_FILE}"
+```
+
+---
 # 📘 API User Guide (after Vertex AI deployment)
 
 Use this if you’re a consumer of the deployed endpoint.
@@ -109,118 +232,9 @@ gsutil cp gs://{{OUTPUT_BUCKET}}/videos/{job_id}/{job_id}.mp4 ./
 
 ---
 
-# 🔧 Developer Guide (before Vertex AI deployment)
 
-This section is for developers building, testing, and deploying the API.
 
-### Project Structure (NOT FINAL)
 
-```
-Wan2.2/
-├── Wan/
-│   ├── __init__.py
-│   ├── animate.py              
-│   ├── image2video.py            
-│   ├── speech2video.py       
-│   ├── text2video.py      
-│   └── textimage2video.py          
-├── app.py    
-├── Dockerfile
-├── generate.py
-├── makefile
-├── requirements.txt
-└── README.md
-```
-
-### Docker Image build
-
-```bash 
-
-#set variables
-PROJECT_ID="nannieai-website-stealth"
-REGION="europe-west4"
-REPO_NAME="wan2-t2v-repo"
-IMAGE_NAME="wan2-t2v"
-TAG="v1"
-
-#create docker repository
-    
-gcloud artifacts repositories create $REPO_NAME \
-  --repository-format=docker \
-  --location=$REGION \
-  --description="Wan2.2 Text-to-Video API container"
-
-gcloud auth configure-docker ${REGION}-docker.pkg.dev
-    
-# Build
-docker build -t ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/${IMAGE_NAME}:${TAG} .
-    
-**Logs**
-
-```bash
-docker logs -f {{CONTAINER_NAME}}
-```
----
-
-## Deployment to Vertex AI
-
-# Prerequisites
-
-- GCP project with Vertex AI enabled
-- Artifact Registry repository created
-- Service account with required permissions (see below)
-- Model weights uploaded to GCS bucket
-
-### 1) Push image to Artifact Registry
-
-```bash
-docker build -t ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/${IMAGE_NAME}:${TAG} .
-```      
-                                                                                 
-### 2) Upload Model
-
-```bash
-gcloud ai models upload \
-  --region=$REGION \
-  --display-name={{MODEL_NAME}}-v{{VERSION}} \
-  --container-image-uri=$IMAGE_URI \
-  --container-predict-route=/predict \
-  --container-health-route=/health \
-  --container-ports=8080
-```
-
-### 3) Deploy to Endpoint
-
-```bash
-REGION="europe_west4"
-ENDPOINT_ID="8273422577758633984"
-MODEL_ID="7831586029160103936"
-SERVICE_ACCOUNT="XXX"
-    
-gcloud ai endpoints create \
-  --region=$REGION \
-  --display-name="wan2-t2v-endpoint"
-    
-gcloud ai endpoints deploy-model $ENDPOINT_ID  \
-  --region=$REGION   \
-  --model=$MODEL_ID \
-  --display-name="wan2-t2v-deployment" \
-  --machine-type="a3-highgpu-1g" \
-  --accelerator=type=nvidia-h100-80gb,count=1 \  
-  --traffic-split=0=100
-  --min-replica-count=1 \
-  --max-replica-count=1 \
-  --service-account=$SERVICE_ACCOUNT
-```
-#Testing endpoint
-```bash
-
-curl -i -X POST \
-  "https://${REGION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${REGION}/endpoints/${ENDPOINT_ID}:predict" \
-  -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-  -H "Content-Type: application/json" \
-  -d "@${INPUT_DATA_FILE}"
-```
 
 ---
 
